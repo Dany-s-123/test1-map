@@ -1,0 +1,341 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>Smart Accident Prediction & Road Monitoring</title>
+  <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
+  <style>
+    body {
+      font-family:"Poppins",sans-serif;
+      background:linear-gradient(to bottom right,#a2d2ff,#bde0fe);
+      margin:0;color:#333;text-align:center;
+    }
+    header { background:#0077b6;color:#fff;padding:15px;font-size:22px; }
+    .dashboard { padding:20px; }
+    input,button {
+      padding:10px;margin:5px;border-radius:8px;border:1px solid #90e0ef;font-size:15px;
+    }
+    button { background:#0077b6;color:white;cursor:pointer;transition:.3s; }
+    button:hover { background:#00b4d8; }
+    #map {
+      width:90%;height:400px;margin:15px auto;border-radius:12px;
+      box-shadow:0 0 10px rgba(0,0,0,0.2);
+    }
+    .info-container {
+      display:flex;justify-content:center;flex-wrap:wrap;gap:15px;margin:15px;
+    }
+    .info-box {
+      background:rgba(255,255,255,0.95);border-radius:12px;padding:15px;width:280px;
+      box-shadow:0 0 10px rgba(0,0,0,0.1);text-align:center;
+    }
+    .info-box h3 { margin:0 0 10px;color:#0077b6;font-size:18px; }
+    #results {
+      width:90%;max-width:600px;background:rgba(255,255,255,0.95);
+      border-radius:12px;padding:20px;margin:20px auto;
+      box-shadow:0 0 10px rgba(0,0,0,0.1);text-align:left;
+    }
+    #riskBar { width:100%;background:#ddd;border-radius:10px;overflow:hidden;margin-top:10px;height:25px; }
+    #riskFill { height:25px;width:0%;background:green;border-radius:10px;transition:width 1s,background 1s; }
+    #infoBox {
+      margin-top:10px;font-size:14px;background:rgba(255,255,255,0.9);
+      padding:10px;border-radius:10px;box-shadow:0 2px 5px rgba(0,0,0,0.2);display:inline-block;
+    }
+    .timer-container {
+      position: relative;
+      width: 150px;
+      height: 150px;
+      margin: 10px auto;
+      display: flex;
+      justify-content: center;
+      align-items: center;
+    }
+    .segment {
+      position: absolute;
+      width: 2px;
+      height: 14px;
+      background: #ddd;
+      top: 87%;
+      left: 50%;
+      transform-origin: center -64px;
+      border-radius: 6px;
+      transition: background 0.3s, box-shadow 0.3s;
+    }
+    .segment.active { background: red; box-shadow: 0 0 8px red; }
+    .time-box {
+      position: absolute;
+      top: 50%;
+      left: 50%;
+      transform: translate(-50%, -50%);
+      text-align: center;
+      color: #0077b6;
+    }
+    .time-number { font-size: 36px; font-weight: bold; }
+    .time-label { font-size: 14px; letter-spacing: 5px; color: #333; }
+  </style>
+</head>
+<body>
+<header>🚗 Smart Accident Prediction & Road Monitoring Dashboard</header>
+
+<div class="dashboard">
+  <input type="text" id="destination" placeholder="Enter destination">
+  <button onclick="startAnalysis()">Start Analysis</button>
+</div>
+
+<div id="map"></div>
+
+<div class="info-container">
+  <div class="info-box">
+    <h3>🌦 Weather Condition</h3>
+    <p id="weatherData">Waiting for data...</p>
+  </div>
+
+  <div class="info-box">
+    <h3>🚧 Road Construction</h3>
+    <p id="constructionData">Waiting for data...</p>
+    <div class="timer-container" id="constructionCircle">
+      <div class="time-box">
+        <div class="time-number" id="constructionPercent">0</div>
+        <div class="time-label">%</div>
+      </div>
+    </div>
+  </div>
+
+  <div class="info-box">
+    <h3>🚦 Traffic Blocks</h3>
+    <p id="trafficData">Waiting for data...</p>
+    <div class="timer-container" id="trafficCircle">
+      <div class="time-box">
+        <div class="time-number" id="trafficPercent">0</div>
+        <div class="time-label">%</div>
+      </div>
+    </div>
+  </div>
+
+  <div class="info-box">
+    <h3>🏎️ Speed Status</h3>
+    <p id="speedData">Waiting for data...</p>
+    <div class="timer-container" id="speedCircle">
+      <div class="time-box">
+        <div class="time-number" id="speedPercent">0</div>
+        <div class="time-label">%</div>
+      </div>
+    </div>
+  </div>
+</div>
+
+<div id="results">
+  <h2>Accident Risk Analysis</h2>
+  <p id="routeDetails">Waiting for live location...</p>
+  <div id="riskBar"><div id="riskFill"></div></div>
+</div>
+
+<div id="infoBox">📍 Detecting your current location…</div>
+
+<script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+<script>
+const map=L.map('map').setView([20.59,78.96],5);
+L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png',{maxZoom:19,attribution:'© OpenStreetMap'}).addTo(map);
+
+let startCoords=null,destCoords=null,startMarker,destMarker,routeLine,lastPosition=null,speedDisplay=0;
+const totalSegments=60;
+const weatherData=document.getElementById('weatherData');
+const constructionData=document.getElementById('constructionData');
+const trafficData=document.getElementById('trafficData');
+const speedData=document.getElementById('speedData');
+const riskFill=document.getElementById('riskFill');
+const infoBox=document.getElementById('infoBox');
+const constructionPercent=document.getElementById('constructionPercent');
+const trafficPercent=document.getElementById('trafficPercent');
+const speedPercent=document.getElementById('speedPercent');
+
+function createSegments(container){
+  const segments=[];
+  for(let i=0;i<totalSegments;i++){
+    const seg=document.createElement("div");
+    seg.classList.add("segment");
+    seg.style.transform=`rotate(${i*(360/totalSegments)}deg) translate(-50%,-50%)`;
+    container.appendChild(seg);segments.push(seg);
+  }
+  return segments;
+}
+const cSegments=createSegments(document.getElementById("constructionCircle"));
+const tSegments=createSegments(document.getElementById("trafficCircle"));
+const sSegments=createSegments(document.getElementById("speedCircle"));
+let constructionMarkers=[],trafficMarkers=[];
+
+navigator.geolocation.getCurrentPosition(successLocation,errorLocation);
+function successLocation(pos){
+  startCoords=[pos.coords.latitude,pos.coords.longitude];
+  map.setView(startCoords,13);
+  startMarker=L.marker(startCoords,{title:"Live Location"}).addTo(map).bindPopup("📍 Live Location (Start)").openPopup();
+  infoBox.textContent="✅ Live location detected!";
+  getWeather(startCoords);
+}
+function errorLocation(){alert("Enable GPS to continue.");}
+
+async function geocode(place){
+  const res=await fetch(`https://nominatim.openstreetmap.org/search?format=json&q=${encodeURIComponent(place)}`);
+  const data=await res.json();if(!data.length)return null;
+  return [parseFloat(data[0].lat),parseFloat(data[0].lon)];
+}
+
+async function getWeather(coords){
+  const [lat,lon]=coords;
+  const res=await fetch(`https://api.open-meteo.com/v1/forecast?latitude=${lat}&longitude=${lon}&current_weather=true`);
+  const data=await res.json();
+  if(data.current_weather){
+    const w=data.current_weather;
+    weatherData.innerHTML=`🌡️ ${w.temperature}°C<br>💨 Wind: ${w.windspeed} km/h<br>⛅ Code: ${w.weathercode}`;
+  }
+}
+
+async function getRouteGeoJSON(start,dest){
+  const url=`https://router.project-osrm.org/route/v1/driving/${start[1]},${start[0]};${dest[1]},${dest[0]}?overview=full&geometries=geojson`;
+  const res=await fetch(url);const data=await res.json();
+  return data.routes?.[0]?.geometry||null;
+}
+
+async function queryOverpass(bbox){
+  const query=`
+    [out:json][timeout:25];
+    (
+      way["highway"="construction"](${bbox});
+      node["traffic:status"="congested"](${bbox});
+    );
+    out center;
+  `;
+  const res=await fetch('https://overpass-api.de/api/interpreter',{method:'POST',body:query});
+  return await res.json();
+}
+
+function computeRisk(conditions){
+  let risk=0;
+  if(conditions.speed>70)risk+=30;
+  if(conditions.speed>90)risk+=20;
+  if(conditions.construction>0)risk+=25;
+  if(conditions.traffic>0)risk+=25;
+  if(conditions.weatherCode>50)risk+=10;
+  return Math.min(100,risk);
+}
+
+async function startAnalysis(){
+  const destination=document.getElementById("destination").value.trim();
+  if(!destination||!startCoords){alert("Enter destination and ensure GPS.");return;}
+  destCoords=await geocode(destination);
+  if(!destCoords){alert("Destination not found.");return;}
+
+  if(destMarker)map.removeLayer(destMarker);
+  if(routeLine)map.removeLayer(routeLine);
+
+  destMarker=L.marker(destCoords).addTo(map).bindPopup("🏁 Destination: "+destination);
+  const geojson=await getRouteGeoJSON(startCoords,destCoords);
+  routeLine=L.geoJSON(geojson,{color:"blue",weight:5}).addTo(map);
+  map.fitBounds(routeLine.getBounds());
+
+  monitorSurroundings();
+}
+
+async function monitorSurroundings(){
+  navigator.geolocation.watchPosition(async pos=>{
+    const lat=pos.coords.latitude,lon=pos.coords.longitude;
+    const newPos=[lat,lon];
+
+    if(startMarker){
+      startMarker.setLatLng(newPos);
+      map.panTo(newPos,{animate:true,duration:0.3});
+    }
+
+    // 🟢 Smooth, real-time speed calculation (no delay)
+    let instantSpeed=0;
+    if(lastPosition){
+      const dist=distanceBetween(lastPosition,[lat,lon]);
+      const timeDiff=(pos.timestamp-lastPosition.time)/1000;
+      if(timeDiff>0)instantSpeed=(dist/timeDiff)*3.6; // m/s → km/h
+    }
+    lastPosition={lat,lon,time:pos.timestamp};
+
+    // Apply smooth transition (interpolate speed value)
+    const targetSpeed=Math.min(120,instantSpeed);
+    smoothSpeedUpdate(targetSpeed);
+
+    const bbox=`${lat-0.045},${lon-0.045},${lat+0.045},${lon+0.045}`;
+    const data=await queryOverpass(bbox);
+
+    constructionMarkers.forEach(m=>map.removeLayer(m));
+    trafficMarkers.forEach(m=>map.removeLayer(m));
+    constructionMarkers=[];trafficMarkers=[];
+
+    let construction=0,traffic=0;
+    if(data.elements){
+      data.elements.forEach(el=>{
+        if(el.tags?.highway==="construction"){
+          construction++;
+          const m=L.circle([el.center.lat,el.center.lon],{radius:150,color:"orange",fillColor:"orange",fillOpacity:0.6})
+            .addTo(map).bindPopup("🚧 Construction Site");
+          constructionMarkers.push(m);
+        }
+        if(el.tags?.["traffic:status"]==="congested"){
+          traffic++;
+          const m=L.circle([el.center.lat,el.center.lon],{radius:150,color:"red",fillColor:"red",fillOpacity:0.6})
+            .addTo(map).bindPopup("🚦 Traffic Block");
+          trafficMarkers.push(m);
+        }
+      });
+    }
+
+    if((construction>0||traffic>0)){
+      infoBox.textContent="⚠️ Block or construction detected ahead — please proceed with caution.";
+    }
+
+    const constructionP=Math.min(100,construction*20);
+    const trafficP=Math.min(100,traffic*20);
+    const speedP=Math.min(100,(speedDisplay/120)*100);
+
+    updateMeter(constructionP,cSegments,constructionPercent,constructionData,`${construction} sites`);
+    updateMeter(trafficP,tSegments,trafficPercent,trafficData,`${traffic} blocks`);
+    updateMeter(speedP,sSegments,speedPercent,speedData,`${speedDisplay.toFixed(1)} km/h`);
+
+    const wRes=await fetch(`https://api.open-meteo.com/v1/forecast?latitude=${lat}&longitude=${lon}&current_weather=true`);
+    const wData=await wRes.json();
+    const weatherCode=wData.current_weather?.weathercode||0;
+    const risk=computeRisk({speed:speedDisplay,construction,traffic,weatherCode});
+    const color=risk>70?"red":risk>40?"orange":"green";
+    riskFill.style.width=risk+"%";riskFill.style.background=color;
+    infoBox.innerHTML=`🚨 Accident Risk: ${risk.toFixed(0)}%`;
+  },errorLocation,{enableHighAccuracy:true,maximumAge:0,timeout:5000});
+}
+
+// 🟢 Smoothly interpolate displayed speed to prevent sudden jumps or delay
+function smoothSpeedUpdate(target){
+  const duration=200; // ms transition
+  const startValue=speedDisplay;
+  const diff=target-startValue;
+  const startTime=performance.now();
+  function animate(now){
+    const elapsed=now-startTime;
+    const t=Math.min(elapsed/duration,1);
+    speedDisplay=startValue+diff*t;
+    if(t<1)requestAnimationFrame(animate);
+  }
+  requestAnimationFrame(animate);
+}
+
+function updateMeter(val,segments,numElem,textElem,text){
+  numElem.textContent=val.toFixed(0);
+  textElem.textContent=`${text} (${val.toFixed(0)}%)`;
+  const active=Math.floor((val/100)*totalSegments);
+  segments.forEach((seg,i)=>seg.classList.toggle("active",i<active));
+}
+
+function distanceBetween(p1,p2){
+  const R=6371e3;
+  const φ1=p1[0]*Math.PI/180,φ2=p2[0]*Math.PI/180;
+  const Δφ=(p2[0]-p1[0])*Math.PI/180;
+  const Δλ=(p2[1]-p1[1])*Math.PI/180;
+  const a=Math.sin(Δφ/2)**2+Math.cos(φ1)*Math.cos(φ2)*Math.sin(Δλ/2)**2;
+  return R*2*Math.atan2(Math.sqrt(a),Math.sqrt(1-a));
+}
+</script>
+</body>
+</html>
